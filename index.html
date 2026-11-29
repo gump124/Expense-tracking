@@ -96,6 +96,7 @@ details .setup p { margin: 0 0 10px; }
   <button class="rec" id="rec" type="button" data-on="0"><span class="dot"></span><span id="recLabel">Start recording</span></button>
   <div class="hint" id="hint">Say when, where, what and how much.</div>
   <div class="error" id="err" role="alert" hidden></div>
+  <div class="actions"><button class="btn" id="reload" type="button" hidden>Reload page</button></div>
 
   <label class="t" for="say">What you said</label>
   <textarea class="say" id="say" placeholder="Your words appear here." autocapitalize="sentences"></textarea>
@@ -487,6 +488,14 @@ var CLAUDE_MODEL = 'claude-haiku-5-5';
   /* ---------- recording ----------
      Safari's "continuous" mode is unreliable (it can listen forever and never return text),
      so each recording is a single phrase: it ends by itself after you pause, or when you tap Stop. */
+  // Safari can leave a recognizer half-alive. Detach its handlers and abort it so the next recording starts clean.
+  function release(r) {
+    if (!r) return;
+    r.onstart = r.onaudiostart = r.onsoundstart = r.onspeechstart = r.onspeechend = r.onaudioend = null;
+    r.onnomatch = r.onresult = r.onerror = r.onend = null;
+    try { r.abort(); } catch (e) {}
+  }
+
   function tick() {
     var s = Math.floor((Date.now() - t0) / 1000);
     setHint('Listening  ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'));
@@ -507,12 +516,14 @@ var CLAUDE_MODEL = 'claude-haiku-5-5';
     if (!SR) { err('This browser has no speech recognition. Tap the box below and use your keyboard microphone.'); return; }
     $('slip').hidden = true; $('say').value = ''; best = ''; sortedText = ''; $('resort').hidden = true; sortTicket++;
 
-    var mine = ++session, r = new SR();
+    $('reload').hidden = true;
+    release(rec);
+    var mine = ++session, r = new SR(), gotAudio = false;
     rec = r;
     r.lang = 'en-US'; r.continuous = false; r.interimResults = true; r.maxAlternatives = 1;
 
     r.onstart = function () { log('start'); };
-    r.onaudiostart = function () { log('microphone open'); };
+    r.onaudiostart = function () { gotAudio = true; log('microphone open'); };
     r.onsoundstart = function () { log('sound detected'); };
     r.onspeechstart = function () { log('speech detected'); };
     r.onspeechend = function () { log('speech ended'); };
@@ -542,6 +553,16 @@ var CLAUDE_MODEL = 'claude-haiku-5-5';
     catch (e) { log('start threw: ' + e.message); err('Could not start the microphone. Try again.'); return; }
     active = true; stopRequested = false;
     setButton(true); tick(); timer = setInterval(tick, 500);
+
+    // Watchdog: if the microphone never opens, Safari's recognizer is stuck.
+    setTimeout(function () {
+      if (mine !== session || !active || gotAudio) return;
+      log('microphone never opened, recognizer looks stuck');
+      release(r); active = false; stopRequested = false; clearInterval(timer);
+      setButton(false); setHint('Stuck');
+      err('The microphone did not start. This is a known Safari glitch that usually clears when the page reloads.');
+      $('reload').hidden = false;
+    }, 3000);
   }
 
   function stop() {
@@ -553,11 +574,13 @@ var CLAUDE_MODEL = 'claude-haiku-5-5';
     try { r.stop(); } catch (e) { log('stop threw: ' + e.message); }
     setTimeout(function () {   // if the browser never confirms, reset the screen (late words are still picked up)
       if (mine !== session || !active) return;
-      log('no end event after 2.5s, resetting the screen');
+      log('no end event after 2.5s, releasing the recognizer');
+      release(r);
       finish('Done');
     }, 2500);
   }
 
+  $('reload').onclick = function () { location.reload(); };
   $('rec').onclick = function () { if (active) stop(); else start(); };
 })();
 </script>
