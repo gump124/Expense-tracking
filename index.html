@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Expenses">
+<meta name="theme-color" content="#E7EBE6">
+<title>Voice expense</title>
+<style>
+:root {
+  --bg: #E7EBE6; --slip: #FCFBF7; --ink: #17211C; --muted: #5D6B63; --line: #CBD3CC;
+  --field: #F1F3EE; --rec: #C93A2E; --rec-ink: #FFFFFF; --ok: #1E5C48; --warn: #A5560F;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101512; --slip: #1B221E; --ink: #E6ECE7; --muted: #94A39A; --line: #34403A;
+    --field: #232C27; --rec: #E5584C; --rec-ink: #1A0B09; --ok: #4FB08E; --warn: #E3A25B;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px; line-height: 1.4; min-height: 100vh;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+}
+main { max-width: 460px; margin: 0 auto; padding: 18px 18px 48px; }
+h1 { font-size: 22px; font-weight: 700; margin: 0 0 16px; letter-spacing: -0.01em; }
+
+/* The one big button */
+.rec {
+  width: 100%; min-height: 104px; border: 0; border-radius: 22px;
+  background: var(--rec); color: var(--rec-ink);
+  font: inherit; font-size: 24px; font-weight: 700; letter-spacing: -0.01em;
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.rec:active { transform: scale(0.985); }
+.rec .dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
+.rec[data-on="1"] { background: var(--ink); color: var(--bg); }
+.rec[data-on="1"] .dot { background: var(--rec); animation: blink 1.1s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .rec[data-on="1"] .dot { animation: none; } }
+.hint { color: var(--muted); font-size: 14px; margin: 10px 2px 0; min-height: 20px; font-variant-numeric: tabular-nums; }
+
+label.t { display: block; font-size: 14px; color: var(--muted); margin: 18px 0 6px; }
+textarea, input, select {
+  width: 100%; font: inherit; color: var(--ink);
+  background: var(--field); border: 1px solid transparent; border-radius: 10px; padding: 10px 12px;
+}
+textarea.say { min-height: 92px; font-size: 18px; line-height: 1.45; resize: vertical; }
+textarea:focus, input:focus, select:focus { outline: 2px solid var(--ok); outline-offset: 1px; }
+
+button.btn {
+  font: inherit; font-weight: 600; border-radius: 12px; padding: 12px 16px;
+  border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer;
+}
+.actions { display: flex; gap: 10px; margin-top: 10px; }
+.error { color: var(--warn); font-size: 14px; margin-top: 12px; }
+
+/* The sorted entry, laid out like a till slip */
+.slip { position: relative; background: var(--slip); border-radius: 6px 6px 0 0; padding: 20px 18px 22px; margin: 26px 0 40px; box-shadow: 0 1px 0 var(--line); }
+.slip::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -10px; height: 10px;
+  background:
+    linear-gradient(135deg, var(--slip) 50%, transparent 50%) 0 0 / 14px 10px repeat-x,
+    linear-gradient(225deg, var(--slip) 50%, transparent 50%) 0 0 / 14px 10px repeat-x;
+}
+.slip h2 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.row { display: grid; grid-template-columns: 78px 1fr; gap: 10px; align-items: start; padding: 9px 0; border-top: 1px dashed var(--line); }
+.row:first-of-type { border-top: 0; }
+.row > span { color: var(--muted); font-size: 14px; padding-top: 11px; }
+.slip input, .slip select, .slip textarea { background: transparent; border: 1px solid transparent; padding: 9px 8px; margin: 0 -8px; width: calc(100% + 16px); font-size: 16px; }
+.slip input:hover, .slip select:hover, .slip textarea:hover { border-color: var(--line); }
+.slip textarea { min-height: 70px; resize: vertical; }
+.slip .amount { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.flag input, .flag select { border-color: var(--warn) !important; }
+.note { color: var(--muted); font-size: 13px; margin-top: 14px; }
+
+details { margin-top: 8px; font-size: 13px; color: var(--muted); }
+summary { cursor: pointer; }
+#log { margin: 8px 0 0; padding: 10px 12px; background: var(--slip); border-radius: 8px; max-height: 170px; overflow: auto; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; color: var(--ink); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Voice expense</h1>
+
+  <button class="rec" id="rec" type="button" data-on="0"><span class="dot"></span><span id="recLabel">Start recording</span></button>
+  <div class="hint" id="hint">Say when, where, what and how much.</div>
+  <div class="error" id="err" role="alert" hidden></div>
+
+  <label class="t" for="say">What you said</label>
+  <textarea class="say" id="say" placeholder="Your words appear here. You can also type or dictate with your keyboard." autocapitalize="sentences"></textarea>
+  <div class="actions"><button class="btn" id="resort" type="button" hidden>Sort this text</button></div>
+
+  <section class="slip" id="slip" hidden aria-live="polite">
+    <h2>Sorted entry</h2>
+    <div class="row"><span>When</span><input id="fDate" type="date"></div>
+    <div class="row"><span>Where</span><input id="fWhere" type="text" autocomplete="off"></div>
+    <div class="row"><span>What</span><textarea id="fWhat"></textarea></div>
+    <div class="row" id="rowCat"><span>Category</span><select id="fCat"></select></div>
+    <div class="row" id="rowAmt"><span>Amount</span><input id="fAmt" class="amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00"></div>
+    <div class="note">Sorted on this phone with simple rules. Fix anything that looks off.</div>
+  </section>
+
+  <details>
+    <summary>Event log</summary>
+    <pre id="log"></pre>
+  </details>
+</main>
+
+<script>
+/* ======================================================================
+   SETTINGS: edit these lists to match how you spend.
+   ====================================================================== */
+var CATEGORIES = {
+  'Home': ['plug', 'smart plug', 'kasa', 'frame', 'picture frame', 'furniture', 'lamp', 'bulb', 'tool', 'tools', 'drill', 'paint', 'curtain', 'blinds', 'kitchen', 'decor', 'hardware', 'cleaning', 'appliance', 'shelf', 'mattress', 'pillow', 'towel', 'vacuum', 'light', 'lights', 'battery', 'batteries', 'home depot', 'ikea', 'lowes'],
+  'Groceries': ['grocery', 'groceries', 'produce', 'milk', 'eggs', 'bread', 'meat', 'chicken', 'vegetables', 'fruit', 'snacks', 'cereal', 'costco', 'safeway', 'qfc', 'kroger', 'trader joe', 'whole foods', 'aldi', 'fred meyer'],
+  'Dining': ['restaurant', 'lunch', 'dinner', 'breakfast', 'brunch', 'coffee', 'takeout', 'take out', 'pizza', 'burger', 'cafe', 'drinks', 'sushi', 'boba', 'bakery', 'starbucks', 'chipotle', 'mcdonald', 'doordash'],
+  'Transport': ['gas', 'fuel', 'parking', 'toll', 'uber', 'lyft', 'bus', 'train', 'ferry', 'charging', 'car wash', 'oil change', 'shell', 'chevron', 'taxi', 'flight'],
+  'Health': ['pharmacy', 'prescription', 'doctor', 'dentist', 'medicine', 'vitamins', 'clinic', 'cvs', 'walgreens', 'glasses', 'copay'],
+  'Kids': ['kids', 'kid', 'son', 'daughter', 'toy', 'toys', 'school', 'daycare', 'diapers', 'lego', 'childcare', 'tuition'],
+  'Entertainment': ['movie', 'movies', 'cinema', 'netflix', 'spotify', 'game', 'games', 'concert', 'tickets', 'theater', 'streaming', 'museum', 'zoo'],
+  'Clothing': ['shirt', 'pants', 'shoes', 'jacket', 'clothes', 'clothing', 'jeans', 'socks', 'dress', 'coat', 'uniqlo', 'nike'],
+  'Bills': ['bill', 'electric', 'electricity', 'water bill', 'internet', 'phone bill', 'insurance', 'rent', 'mortgage', 'utilities', 'subscription', 'taxes'],
+  'Other': []
+};
+var MERCHANTS = ['Amazon', 'Costco', 'Walmart', 'Target', 'Safeway', 'QFC', 'Fred Meyer', 'Trader Joe\u2019s', 'Whole Foods', 'Home Depot', 'Lowe\u2019s', 'IKEA', 'Starbucks', 'Shell', 'Chevron', 'Uber', 'Lyft', 'CVS', 'Walgreens', 'Best Buy', 'Apple', 'Netflix', 'Spotify', 'Etsy', 'eBay', 'Kroger', 'Aldi', 'Chipotle', 'McDonald\u2019s', 'DoorDash', 'Nike', 'Uniqlo', 'Petco', 'PetSmart', 'Ace Hardware'];
+
+/*PARSER-START*/
+function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function plain(s) { return s.toLowerCase().replace(/[\u2019']/g, ''); }
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function iso(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+
+var MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+var DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+var NUMWORDS = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 };
+
+function normalizeText(t) {
+  t = t.replace(/\s+/g, ' ').trim();
+  t = t.replace(/(\d),(\d{3})\b/g, '$1$2');                                   // 1,200 -> 1200
+  t = t.replace(/(\d+)\s*dollars?\s*(?:and\s*)?(\d{1,2})\s*cents?/gi, function (m, d, c) { return d + '.' + pad2(Number(c)); });
+  return t;
+}
+
+/* Amount: score every number, prefer ones after "spent/paid/cost", with $ or decimals, and avoid sizes like "4 pack". */
+function findAmount(text) {
+  var re = /(\$\s*)?(\d+(?:\.\d{1,2})?)(\s*(?:dollars?|bucks|usd))?/gi, m, best = null;
+  while ((m = re.exec(text))) {
+    var before = text.slice(Math.max(0, m.index - 14), m.index).toLowerCase();
+    var after = text.slice(m.index + m[0].length, m.index + m[0].length + 12).toLowerCase();
+    var score = 0, prefix = before.match(/(spent|paid|pay|cost|costs|total|was|for|about)\s*$/);
+    if (m[1]) score += 3;
+    if (m[3]) score += 3;
+    if (prefix) score += 3;
+    if (m[2].indexOf('.') >= 0) score += 2;
+    if (/^\s*(?:-?\s*)?(pack|packs|ct|count|pieces|piece|pcs|pc|x\b|inch|inches|in\b|oz|lb|lbs|gb|tb|mm|cm|ft|pair|pairs|set|sets|bottles|cans)/.test(after)) score -= 5;
+    if (/\b(?:of|a|an)\s*$/.test(before) && !m[1] && !m[3]) score -= 1;
+    if (!best || score > best.score) {
+      best = { score: score, value: Number(m[2]), start: m.index - (prefix ? prefix[0].length : 0), end: m.index + m[0].length };
+    }
+  }
+  return best && best.score > 0 ? best : null;
+}
+
+/* Date: today (default), yesterday, N days ago, weekdays, "November 3", "11/3". */
+function findDate(text, now) {
+  var t = text.toLowerCase(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()), m;
+  function shift(n) { var x = new Date(today); x.setDate(x.getDate() + n); return x; }
+  function res(d, re) { var mm = t.match(re); return { date: d, phrase: mm ? mm[0] : '' }; }
+
+  if ((m = t.match(/\bday before yesterday\b/))) return res(shift(-2), /\bday before yesterday\b/);
+  if ((m = t.match(/\b(yesterday|last night)\b/))) return res(shift(-1), /\b(yesterday|last night)\b/);
+  if ((m = t.match(/\b(\d+|a|one|two|three|four|five|six|seven)\s+days?\s+ago\b/))) {
+    var n = NUMWORDS[m[1]] || Number(m[1]);
+    return res(shift(-n), /\b(\d+|a|one|two|three|four|five|six|seven)\s+days?\s+ago\b/);
+  }
+  var MON_RE = MONTHS.join('|') + '|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec';
+  var md = t.match(new RegExp('\\b(' + MON_RE + ')\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b'));
+  var dm = t.match(new RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(' + MON_RE + ')\\b'));
+  var mon = null, day = null, phrase = '';
+  if (md) { mon = MONTHS.findIndex(function (x) { return x.indexOf(md[1]) === 0; }); day = Number(md[2]); phrase = md[0]; }
+  else if (dm) { mon = MONTHS.findIndex(function (x) { return x.indexOf(dm[2]) === 0; }); day = Number(dm[1]); phrase = dm[0]; }
+  if (mon !== null && day >= 1 && day <= 31) {
+    var d1 = new Date(today.getFullYear(), mon, day);
+    if (d1 > shift(1)) d1 = new Date(today.getFullYear() - 1, mon, day);
+    return { date: d1, phrase: phrase };
+  }
+  if ((m = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) {
+    var yr = m[3] ? Number(m[3]) : today.getFullYear(); if (yr < 100) yr += 2000;
+    var d2 = new Date(yr, Number(m[1]) - 1, Number(m[2]));
+    if (!m[3] && d2 > shift(1)) d2 = new Date(yr - 1, Number(m[1]) - 1, Number(m[2]));
+    return { date: d2, phrase: m[0] };
+  }
+  var wd = t.match(new RegExp('\\b(?:(last|this past)\\s+)?(?:on\\s+)?(' + DAYS.join('|') + ')\\b'));
+  if (wd) {
+    var target = DAYS.indexOf(wd[2]), diff = (today.getDay() - target + 7) % 7;
+    if (diff === 0 && wd[1]) diff = 7;
+    return { date: shift(-diff), phrase: wd[0] };
+  }
+  if ((m = t.match(/\btoday\b/))) return { date: today, phrase: 'today' };
+  return { date: today, phrase: '' };
+}
+
+/* Where: a known merchant anywhere, otherwise "at/from X". */
+function categoryScore(textLower) {
+  var scores = {};
+  Object.keys(CATEGORIES).forEach(function (cat) {
+    var s = 0;
+    CATEGORIES[cat].forEach(function (kw) {
+      var re = new RegExp('\\b' + escRe(plain(kw)) + '\\b');
+      if (re.test(textLower)) s += kw.indexOf(' ') >= 0 ? 2 : 1;
+    });
+    scores[cat] = s;
+  });
+  return scores;
+}
+
+function findWhere(text) {
+  var low = text.toLowerCase(), i, hit = null;
+  var list = MERCHANTS.slice().sort(function (a, b) { return b.length - a.length; });
+  var ps = '', map = [];
+  for (i = 0; i < text.length; i++) { if (text[i] !== '\u2019' && text[i] !== "'") { ps += text[i].toLowerCase(); map.push(i); } }
+  for (i = 0; i < list.length; i++) {
+    var re = new RegExp('\\b' + escRe(plain(list[i])).replace(/s$/, 's?') + '\\b', 'i');
+    var m = re.exec(ps);
+    if (m) {
+      var s0 = map[m.index], e0 = map[m.index + m[0].length - 1] + 1;
+      hit = { name: list[i], index: s0, length: e0 - s0 };
+      break;
+    }
+  }
+  if (hit) {
+    var lead = text.slice(0, hit.index).match(/\b(?:on|at|from|via|through|using)\s+$/i);
+    return { name: hit.name, start: hit.index - (lead ? lead[0].length : 0), end: hit.index + hit.length };
+  }
+  var stop = '(?=\\s+(?:for|and|bought|buy|got|purchased|ordered|picked|where|yesterday|today|last|this)\\b|[,.;]|\\s+\\d|$)';
+  var re2 = new RegExp('\\b(?:at|from)\\s+(?:the\\s+)?([a-z0-9&\\-\u2019\']+(?:\\s+[a-z0-9&\\-\u2019\']+){0,2}?)' + stop, 'i');
+  var m2 = re2.exec(text);
+  if (m2) return { name: titleCase(m2[1]), start: m2.index, end: m2.index + m2[0].length };
+
+  var re3 = new RegExp('\\bon\\s+(?:the\\s+)?([a-z0-9&\\-\u2019\']+(?:\\s+[a-z0-9&\\-\u2019\']+){0,2}?)' + stop, 'i');
+  var m3 = re3.exec(text);
+  if (m3) {
+    var sc = categoryScore(plain(m3[1])), any = Object.keys(sc).some(function (k) { return sc[k] > 0; });
+    if (!any && !/^(a|an|some|my|our|it|that|this|these|those|the)$/i.test(m3[1])) return { name: titleCase(m3[1]), start: m3.index, end: m3.index + m3[0].length };
+  }
+  return null;
+}
+
+function titleCase(s) { return s.replace(/\b([a-z])/g, function (c) { return c.toUpperCase(); }); }
+
+var LEAD = /^(?:(?:and|also|then|so|i|we|just|spent|paid|pay|bought|buy|got|get|purchased|ordered|picked up|for|on|at|from|to buy|some|today|yesterday|,|\.|;|-)\s*)+/i;
+
+function sortEntry(raw, now) {
+  var text = normalizeText(raw || ''), out = { date: '', where: '', what: '', category: '', amount: null, tie: false };
+  if (!text) return out;
+
+  var a = findAmount(text), rest = text;
+  if (a) { out.amount = a.value; rest = (text.slice(0, a.start) + ' ' + text.slice(a.end)).replace(/\s+/g, ' '); }
+
+  var d = findDate(text, now || new Date());
+  out.date = iso(d.date);
+  if (d.phrase) rest = rest.replace(new RegExp(escRe(d.phrase), 'i'), ' ').replace(/\s+/g, ' ');
+
+  var w = findWhere(rest);
+  if (w) { out.where = w.name; rest = (rest.slice(0, w.start) + ' ' + rest.slice(w.end)).replace(/\s+/g, ' '); }
+
+  var what = rest.trim(), prev;
+  do { prev = what; what = what.replace(LEAD, '').trim(); } while (what !== prev);
+  do { prev = what; what = what.replace(/[\s,.;-]+$/, '').replace(/\s+(?:on|at|from|for|in|and)$/i, ''); } while (what !== prev);
+  out.what = what ? what.charAt(0).toUpperCase() + what.slice(1) : '';
+
+  var low = plain(rest + ' ' + out.where), sc = categoryScore(low);
+  var merchantHints = { costco: 'Groceries', safeway: 'Groceries', qfc: 'Groceries', kroger: 'Groceries', aldi: 'Groceries', 'whole foods': 'Groceries', 'fred meyer': 'Groceries', 'home depot': 'Home', ikea: 'Home', 'ace hardware': 'Home', starbucks: 'Dining', chipotle: 'Dining', doordash: 'Dining', shell: 'Transport', chevron: 'Transport', uber: 'Transport', lyft: 'Transport', cvs: 'Health', walgreens: 'Health', netflix: 'Entertainment', spotify: 'Entertainment' };
+  var wl = plain(out.where);
+  if (merchantHints[wl] && scoreHas(sc, merchantHints[wl])) sc[merchantHints[wl]] += 2;
+  var cats = Object.keys(sc).sort(function (x, y) { return sc[y] - sc[x]; });
+  if (sc[cats[0]] > 0) { out.category = cats[0]; out.tie = sc[cats[1]] === sc[cats[0]]; }
+  return out;
+}
+function scoreHas(sc, cat) { return Object.prototype.hasOwnProperty.call(sc, cat); }
+/*PARSER-END*/
+
+/* ======================================================================
+   Page
+   ====================================================================== */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var rec = null, session = 0, active = false, stopRequested = false, timer = null, t0 = 0, sortedText = '';
+
+  function log(m) {
+    var el = $('log'), s = ((Date.now() - (t0 || Date.now())) / 1000).toFixed(1);
+    el.textContent += '[' + s + 's] ' + m + '\n'; el.scrollTop = el.scrollHeight;
+  }
+  function err(m) { $('err').textContent = m || ''; $('err').hidden = !m; }
+  function setHint(m) { $('hint').textContent = m; }
+
+  /* ---- sorted entry ---- */
+  (function fillCats() {
+    var sel = $('fCat'), blank = document.createElement('option');
+    blank.value = ''; blank.textContent = 'Choose a category'; sel.appendChild(blank);
+    Object.keys(CATEGORIES).forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = c; sel.appendChild(o); });
+  })();
+
+  function flag() {
+    $('rowAmt').classList.toggle('flag', !(Number($('fAmt').value) > 0));
+    $('rowCat').classList.toggle('flag', !$('fCat').value);
+  }
+  $('fAmt').addEventListener('input', flag);
+  $('fCat').addEventListener('change', flag);
+
+  function sortNow() {
+    var text = $('say').value.trim();
+    if (!text) return;
+    var e = sortEntry(text, new Date());
+    sortedText = text;
+    $('fDate').value = e.date; $('fWhere').value = e.where; $('fWhat').value = e.what;
+    $('fCat').value = e.category; $('fAmt').value = e.amount === null ? '' : e.amount;
+    flag(); $('slip').hidden = false; $('resort').hidden = true;
+    log('sorted: ' + JSON.stringify(e));
+    $('slip').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  $('resort').onclick = sortNow;
+  $('say').addEventListener('input', function () { $('resort').hidden = !$('say').value.trim() || $('say').value.trim() === sortedText; });
+
+  /* ---- recording ---- */
+  function tick() {
+    var s = Math.floor((Date.now() - t0) / 1000);
+    setHint('Listening  ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'));
+  }
+  function setButton(on) { $('rec').dataset.on = on ? '1' : '0'; $('recLabel').textContent = on ? 'Stop recording' : 'Start recording'; }
+
+  function finish(message) {
+    if (!active) return;
+    active = false; stopRequested = false; clearInterval(timer);
+    setButton(false); setHint(message || 'Done');
+    if ($('say').value.trim()) sortNow(); else err('Nothing was heard. Try again a little closer to the microphone.');
+  }
+
+  function start() {
+    err('');
+    if (!SR) { err('This browser has no speech recognition. Use Safari or Chrome, or type or dictate in the box below.'); return; }
+    $('slip').hidden = true; $('say').value = ''; sortedText = ''; $('resort').hidden = true;
+
+    var mine = ++session, r = new SR();
+    rec = r;
+    r.lang = 'en-US'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+
+    r.onstart = function () { log('start'); };
+    r.onaudiostart = function () { log('microphone open'); };
+    r.onspeechstart = function () { log('speech detected'); };
+    r.onresult = function (ev) {
+      if (mine !== session) return;
+      $('say').value = Array.prototype.map.call(ev.results, function (x) { return x[0].transcript; }).join(' ').trim();
+    };
+    r.onerror = function (ev) {
+      log('error: ' + ev.error + (ev.message ? ' (' + ev.message + ')' : ''));
+      if (mine !== session || ev.error === 'no-speech' || ev.error === 'aborted') return;
+      err(ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
+        ? 'The microphone or speech recognition was refused (' + ev.error + '). Allow it for this site, or type or dictate in the box below.'
+        : 'Recognition error: ' + ev.error);
+      active = true; finish('Stopped');
+    };
+    r.onend = function () { log('end'); if (mine === session) finish(stopRequested ? 'Done' : 'Stopped after a pause'); };
+
+    t0 = Date.now();
+    try { r.start(); log('start requested'); }
+    catch (e) { log('start threw: ' + e.message); err('Could not start the microphone. Try again.'); return; }
+    active = true; stopRequested = false;
+    setButton(true); tick(); timer = setInterval(tick, 500);
+  }
+
+  function stop() {
+    if (!rec || !active) return;
+    stopRequested = true; clearInterval(timer);
+    $('recLabel').textContent = 'Finishing\u2026'; setHint('Finishing\u2026');
+    var mine = session, r = rec;
+    log('stop requested');
+    try { r.stop(); } catch (e) { log('stop threw: ' + e.message); }
+    setTimeout(function () {   // if the browser never confirms, reset the screen (no abort call)
+      if (mine !== session || !active) return;
+      log('no end event after 2.5s, resetting the screen');
+      finish('Done');
+    }, 2500);
+  }
+
+  $('rec').onclick = function () { if (active) stop(); else start(); };
+})();
+</script>
+</body>
+</html>
