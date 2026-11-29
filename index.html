@@ -28,7 +28,7 @@ body {
   font-size: 16px; line-height: 1.4; min-height: 100vh;
   padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
 }
-main { max-width: 460px; margin: 0 auto; padding: 18px 18px 48px; }
+main { max-width: 460px; margin: 0 auto; padding: 18px 18px 120px; }
 h1 { font-size: 22px; font-weight: 700; margin: 0 0 16px; letter-spacing: -0.01em; }
 
 /* The one big button */
@@ -84,6 +84,8 @@ button.btn {
 details { margin-top: 8px; font-size: 13px; color: var(--muted); }
 summary { cursor: pointer; }
 #log { margin: 8px 0 0; padding: 10px 12px; background: var(--slip); border-radius: 8px; max-height: 170px; overflow: auto; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; color: var(--ink); }
+details .setup { margin-top: 8px; }
+details .setup p { margin: 0 0 10px; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -96,7 +98,8 @@ summary { cursor: pointer; }
   <div class="error" id="err" role="alert" hidden></div>
 
   <label class="t" for="say">What you said</label>
-  <textarea class="say" id="say" placeholder="Your words appear here. You can also type or dictate with your keyboard." autocapitalize="sentences"></textarea>
+  <textarea class="say" id="say" placeholder="Your words appear here." autocapitalize="sentences"></textarea>
+  <div class="hint">If the button does not pick you up, tap the box and use your keyboard microphone. It sorts when you tap away.</div>
   <div class="actions"><button class="btn" id="resort" type="button" hidden>Sort this text</button></div>
 
   <section class="slip" id="slip" hidden aria-live="polite">
@@ -106,8 +109,18 @@ summary { cursor: pointer; }
     <div class="row"><span>What</span><textarea id="fWhat"></textarea></div>
     <div class="row" id="rowCat"><span>Category</span><select id="fCat"></select></div>
     <div class="row" id="rowAmt"><span>Amount</span><input id="fAmt" class="amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00"></div>
-    <div class="note">Sorted on this phone with simple rules. Fix anything that looks off.</div>
+    <div class="note" id="how"></div>
   </section>
+
+  <details>
+    <summary>Claude sorting (optional, much better results)</summary>
+    <div class="setup">
+      <p>Paste an Anthropic API key to have Claude sort your entries. The key stays on this phone and is only sent to Anthropic.</p>
+      <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-…">
+      <div class="actions"><button class="btn" id="saveKey" type="button">Save key</button><button class="btn" id="clearKey" type="button">Remove key</button></div>
+      <div class="note" id="keyStatus"></div>
+    </div>
+  </details>
 
   <details>
     <summary>Event log</summary>
@@ -121,7 +134,7 @@ summary { cursor: pointer; }
    ====================================================================== */
 var CATEGORIES = {
   'Home': ['plug', 'smart plug', 'kasa', 'frame', 'picture frame', 'furniture', 'lamp', 'bulb', 'tool', 'tools', 'drill', 'paint', 'curtain', 'blinds', 'kitchen', 'decor', 'hardware', 'cleaning', 'appliance', 'shelf', 'mattress', 'pillow', 'towel', 'vacuum', 'light', 'lights', 'battery', 'batteries', 'home depot', 'ikea', 'lowes'],
-  'Groceries': ['grocery', 'groceries', 'produce', 'milk', 'eggs', 'bread', 'meat', 'chicken', 'vegetables', 'fruit', 'snacks', 'cereal', 'costco', 'safeway', 'qfc', 'kroger', 'trader joe', 'whole foods', 'aldi', 'fred meyer'],
+  'Groceries': ['grocery', 'groceries', 'produce', 'milk', 'eggs', 'bread', 'meat', 'chicken', 'beef', 'pork', 'fish', 'salmon', 'rice', 'pasta', 'noodles', 'cheese', 'yogurt', 'butter', 'banana', 'bananas', 'apples', 'tofu', 'juice', 'vegetables', 'fruit', 'snacks', 'cereal', 'costco', 'safeway', 'qfc', 'kroger', 'trader joe', 'whole foods', 'aldi', 'fred meyer'],
   'Dining': ['restaurant', 'lunch', 'dinner', 'breakfast', 'brunch', 'coffee', 'takeout', 'take out', 'pizza', 'burger', 'cafe', 'drinks', 'sushi', 'boba', 'bakery', 'starbucks', 'chipotle', 'mcdonald', 'doordash'],
   'Transport': ['gas', 'fuel', 'parking', 'toll', 'uber', 'lyft', 'bus', 'train', 'ferry', 'charging', 'car wash', 'oil change', 'shell', 'chevron', 'taxi', 'flight'],
   'Health': ['pharmacy', 'prescription', 'doctor', 'dentist', 'medicine', 'vitamins', 'clinic', 'cvs', 'walgreens', 'glasses', 'copay'],
@@ -143,10 +156,69 @@ var MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'a
 var DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 var NUMWORDS = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 };
 
+/* Spoken numbers: iPhone dictation writes "six dollars", "sixty one fifty two", "four pack". Turn them into digits. */
+var UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+var TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+function numCore(w) { return (w || '').replace(/^[^a-z]+|[^a-z]+$/gi, '').toLowerCase(); }
+function isNumWord(c) { return Object.prototype.hasOwnProperty.call(UNITS, c) || Object.prototype.hasOwnProperty.call(TENS, c) || c === 'hundred' || c === 'thousand'; }
+
+function wordsToNumbers(text) {
+  text = text.replace(/\ba\s+(hundred|thousand)\b/gi, 'one $1')
+             .replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(one|two|three|four|five|six|seven|eight|nine)\b/gi, '$1 $2');
+  var words = text.split(' '), out = [], i = 0;
+  while (i < words.length) {
+    if (!isNumWord(numCore(words[i]))) { out.push(words[i]); i++; continue; }
+    var j = i, big = 0, h = 0, low = 0, thousandUsed = false, prev = '';
+    while (j < words.length) {
+      var c = numCore(words[j]), ok = true;
+      if (Object.prototype.hasOwnProperty.call(UNITS, c)) {
+        var v = UNITS[c];
+        if (low === 0) low = v;
+        else if (low >= 20 && low % 10 === 0 && v <= 9) low += v;
+        else ok = false;
+      } else if (Object.prototype.hasOwnProperty.call(TENS, c)) {
+        if (low === 0) low = TENS[c]; else ok = false;
+      } else if (c === 'hundred') {
+        if (h === 0 && low > 0 && low < 10) { h = low; low = 0; }
+        else if (h === 0 && low === 0 && big === 0) h = 1;
+        else ok = false;
+      } else if (c === 'thousand') {
+        if (!thousandUsed) { big = ((h * 100) + low || 1) * 1000; h = 0; low = 0; thousandUsed = true; } else ok = false;
+      } else if (c === 'and' && (prev === 'hundred' || prev === 'thousand') && isNumWord(numCore(words[j + 1]))) {
+        prev = 'and'; j++; continue;
+      } else ok = false;
+      if (!ok) break;
+      prev = c; j++;
+    }
+    if (j === i) { out.push(words[i]); i++; continue; }
+    var trail = (words[j - 1].match(/[^a-z]+$/i) || [''])[0];
+    out.push(String(big + h * 100 + low) + trail);
+    i = j;
+  }
+  return out.join(' ');
+}
+
+var ORD = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12, thirteenth: 13, fourteenth: 14, fifteenth: 15, sixteenth: 16, seventeenth: 17, eighteenth: 18, nineteenth: 19, twentieth: 20, thirtieth: 30 };
+['twenty', 'thirty'].forEach(function (t10, k) {
+  ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth'].forEach(function (o, n) {
+    if (t10 === 'thirty' && n > 0) return;
+    ORD[t10 + ' ' + o] = (k + 2) * 10 + n + 1;
+  });
+});
+function ordinalsAfterMonth(t) {
+  var names = Object.keys(ORD).sort(function (a, b) { return b.length - a.length; }).join('|');
+  var mons = 'january|february|march|april|may|june|july|august|september|october|november|december';
+  return t.replace(new RegExp('\\b(' + mons + ')\\s+(' + names + ')\\b', 'gi'), function (m, mo, o) { return mo + ' ' + ORD[o.toLowerCase()]; });
+}
+
 function normalizeText(t) {
   t = t.replace(/\s+/g, ' ').trim();
+  t = ordinalsAfterMonth(t);
+  t = wordsToNumbers(t);
   t = t.replace(/(\d),(\d{3})\b/g, '$1$2');                                   // 1,200 -> 1200
   t = t.replace(/(\d+)\s*dollars?\s*(?:and\s*)?(\d{1,2})\s*cents?/gi, function (m, d, c) { return d + '.' + pad2(Number(c)); });
+  t = t.replace(/\b(spent|paid|cost|costs|total|was|for)\s+(\d{1,3})\s+(\d{2})\b(?!\s*(?:pack|packs|dollars?|bucks|ct|count|pieces|pcs|inch|inches|oz|lb|lbs))/gi, '$1 $2.$3');   // "twelve fifty" -> 12.50
+  t = t.replace(/(\d{1,3})\s+(\d{2})\s*[.!?]?\s*$/, '$1.$2');   // "... thirty eight forty" at the end -> 38.40
   return t;
 }
 
@@ -215,7 +287,7 @@ function categoryScore(textLower) {
   Object.keys(CATEGORIES).forEach(function (cat) {
     var s = 0;
     CATEGORIES[cat].forEach(function (kw) {
-      var re = new RegExp('\\b' + escRe(plain(kw)) + '\\b');
+      var re = new RegExp('\\b' + escRe(plain(kw)) + '(?:s|es)?\\b');
       if (re.test(textLower)) s += kw.indexOf(' ') >= 0 ? 2 : 1;
     });
     scores[cat] = s;
@@ -257,7 +329,7 @@ function findWhere(text) {
 
 function titleCase(s) { return s.replace(/\b([a-z])/g, function (c) { return c.toUpperCase(); }); }
 
-var LEAD = /^(?:(?:and|also|then|so|i|we|just|spent|paid|pay|bought|buy|got|get|purchased|ordered|picked up|for|on|at|from|to buy|some|today|yesterday|,|\.|;|-)\s*)+/i;
+var LEAD = /^(?:(?:(?:and|also|then|so|i|we|just|spent|spend|spending|paid|pay|paying|bought|buy|buying|got|get|getting|purchased|purchase|purchasing|ordered|order|ordering|grabbed|grab|picked up|picking up|for|on|at|from|to buy|to get|some|today|yesterday)\b|[,.;-])\s*)+/i;
 
 function sortEntry(raw, now) {
   var text = normalizeText(raw || ''), out = { date: '', where: '', what: '', category: '', amount: null, tie: false };
@@ -292,10 +364,18 @@ function scoreHas(sc, cat) { return Object.prototype.hasOwnProperty.call(sc, cat
 /* ======================================================================
    Page
    ====================================================================== */
+var CLAUDE_MODEL = 'claude-haiku-5-5';
+
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  var rec = null, session = 0, active = false, stopRequested = false, timer = null, t0 = 0, sortedText = '';
+  var store = {
+    get: function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+    remove: function (k) { try { localStorage.removeItem(k); } catch (e) {} }
+  };
+  var rec = null, session = 0, active = false, stopRequested = false, timer = null, t0 = 0;
+  var sortedText = '', best = '', sortTicket = 0, lateTimer = null;
 
   function log(m) {
     var el = $('log'), s = ((Date.now() - (t0 || Date.now())) / 1000).toFixed(1);
@@ -304,7 +384,7 @@ function scoreHas(sc, cat) { return Object.prototype.hasOwnProperty.call(sc, cat
   function err(m) { $('err').textContent = m || ''; $('err').hidden = !m; }
   function setHint(m) { $('hint').textContent = m; }
 
-  /* ---- sorted entry ---- */
+  /* ---------- the sorted entry ---------- */
   (function fillCats() {
     var sel = $('fCat'), blank = document.createElement('option');
     blank.value = ''; blank.textContent = 'Choose a category'; sel.appendChild(blank);
@@ -318,21 +398,95 @@ function scoreHas(sc, cat) { return Object.prototype.hasOwnProperty.call(sc, cat
   $('fAmt').addEventListener('input', flag);
   $('fCat').addEventListener('change', flag);
 
+  function show(e, how) {
+    $('fDate').value = e.date; $('fWhere').value = e.where; $('fWhat').value = e.what;
+    $('fCat').value = e.category; $('fAmt').value = e.amount === null || e.amount === undefined ? '' : e.amount;
+    $('how').textContent = how === 'claude' ? 'Sorted by Claude. Fix anything that looks off.' : 'Sorted on this phone with simple rules. Fix anything that looks off.';
+    flag(); $('slip').hidden = false;
+    log('sorted (' + how + '): ' + JSON.stringify(e));
+    $('slip').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  /* ---------- optional Claude sorting ---------- */
+  function claudeSort(text, key) {
+    var cats = Object.keys(CATEGORIES), now = new Date();
+    var system = [
+      'You turn a spoken expense note into one structured record. The note was dictated on a phone, so numbers may be spelled out ("six dollars", "twelve fifty" means 12.50) and words may be misheard; correct obvious mistakes.',
+      'Today is ' + iso(now) + ' (' + DAYS[now.getDay()] + '). Resolve "today", "yesterday", weekdays and dates to YYYY-MM-DD.',
+      'Reply with ONLY a JSON object with these keys:',
+      '"date": "YYYY-MM-DD"',
+      '"where": the store or merchant name, or "" if none was said',
+      '"what": the item or items bought, short and clean, without the verb, amount or store name',
+      '"category": exactly one of ' + JSON.stringify(cats) + ' (the closest match)',
+      '"amount": the total as a number with no currency symbol, or null if no amount was said'
+    ].join('\n');
+
+    return fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true'
+      },
+      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 400, system: system, messages: [{ role: 'user', content: text }] })
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) throw new Error((j && j.error && j.error.message) || ('HTTP ' + r.status));
+        return j;
+      });
+    }).then(function (j) {
+      var raw = j.content.map(function (b) { return b.text || ''; }).join('').replace(/```json|```/g, '').trim();
+      var e = JSON.parse(raw);
+      var cat = cats.filter(function (c) { return c.toLowerCase() === String(e.category || '').toLowerCase(); })[0] || '';
+      var amt = e.amount === null || e.amount === '' ? null : Number(e.amount);
+      return {
+        date: /^\d{4}-\d{2}-\d{2}$/.test(e.date || '') ? e.date : iso(now),
+        where: String(e.where || ''), what: String(e.what || ''), category: cat,
+        amount: isFinite(amt) ? amt : null
+      };
+    });
+  }
+
   function sortNow() {
     var text = $('say').value.trim();
     if (!text) return;
-    var e = sortEntry(text, new Date());
-    sortedText = text;
-    $('fDate').value = e.date; $('fWhere').value = e.where; $('fWhat').value = e.what;
-    $('fCat').value = e.category; $('fAmt').value = e.amount === null ? '' : e.amount;
-    flag(); $('slip').hidden = false; $('resort').hidden = true;
-    log('sorted: ' + JSON.stringify(e));
-    $('slip').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    err(''); sortedText = text; $('resort').hidden = true;
+    var rules = sortEntry(text, new Date()), key = store.get('exp_key'), ticket = ++sortTicket;
+    if (!key) { show(rules, 'rules'); return; }
+    setHint('Sorting with Claude\u2026');
+    claudeSort(text, key).then(function (e) {
+      if (ticket !== sortTicket) return;
+      setHint('Done'); show(e, 'claude');
+    }).catch(function (er) {
+      if (ticket !== sortTicket) return;
+      log('claude failed: ' + er.message); setHint('Done'); show(rules, 'rules');
+      err('Claude sorting did not work (' + er.message + '), so the simple rules were used.');
+    });
   }
   $('resort').onclick = sortNow;
-  $('say').addEventListener('input', function () { $('resort').hidden = !$('say').value.trim() || $('say').value.trim() === sortedText; });
+  $('say').addEventListener('input', function () {
+    var t = $('say').value.trim(); $('resort').hidden = !t || t === sortedText;
+  });
+  // After keyboard dictation, sort as soon as you tap out of the box.
+  $('say').addEventListener('blur', function () {
+    var t = $('say').value.trim();
+    if (t && t !== sortedText) setTimeout(sortNow, 200);
+  });
 
-  /* ---- recording ---- */
+  function showKeyStatus() {
+    $('keyStatus').textContent = store.get('exp_key') ? 'Claude sorting is on.' : 'Claude sorting is off. The simple rules are used.';
+  }
+  $('saveKey').onclick = function () {
+    var k = $('apiKey').value.trim(); if (!k) return;
+    store.set('exp_key', k); $('apiKey').value = ''; showKeyStatus();
+  };
+  $('clearKey').onclick = function () { store.remove('exp_key'); showKeyStatus(); };
+  showKeyStatus();
+
+  /* ---------- recording ----------
+     Safari's "continuous" mode is unreliable (it can listen forever and never return text),
+     so each recording is a single phrase: it ends by itself after you pause, or when you tap Stop. */
   function tick() {
     var s = Math.floor((Date.now() - t0) / 1000);
     setHint('Listening  ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'));
@@ -343,32 +497,43 @@ function scoreHas(sc, cat) { return Object.prototype.hasOwnProperty.call(sc, cat
     if (!active) return;
     active = false; stopRequested = false; clearInterval(timer);
     setButton(false); setHint(message || 'Done');
-    if ($('say').value.trim()) sortNow(); else err('Nothing was heard. Try again a little closer to the microphone.');
+    if (!$('say').value.trim() && best) $('say').value = best;
+    if ($('say').value.trim()) sortNow();
+    else err('Nothing was heard. Open the Event log below to see why, or tap the box and use your keyboard microphone.');
   }
 
   function start() {
     err('');
-    if (!SR) { err('This browser has no speech recognition. Use Safari or Chrome, or type or dictate in the box below.'); return; }
-    $('slip').hidden = true; $('say').value = ''; sortedText = ''; $('resort').hidden = true;
+    if (!SR) { err('This browser has no speech recognition. Tap the box below and use your keyboard microphone.'); return; }
+    $('slip').hidden = true; $('say').value = ''; best = ''; sortedText = ''; $('resort').hidden = true; sortTicket++;
 
     var mine = ++session, r = new SR();
     rec = r;
-    r.lang = 'en-US'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+    r.lang = 'en-US'; r.continuous = false; r.interimResults = true; r.maxAlternatives = 1;
 
     r.onstart = function () { log('start'); };
     r.onaudiostart = function () { log('microphone open'); };
+    r.onsoundstart = function () { log('sound detected'); };
     r.onspeechstart = function () { log('speech detected'); };
+    r.onspeechend = function () { log('speech ended'); };
+    r.onaudioend = function () { log('microphone closed'); };
+    r.onnomatch = function () { log('no match'); };
     r.onresult = function (ev) {
       if (mine !== session) return;
-      $('say').value = Array.prototype.map.call(ev.results, function (x) { return x[0].transcript; }).join(' ').trim();
+      var text = Array.prototype.map.call(ev.results, function (x) { return x[0].transcript; }).join(' ').trim();
+      log('heard: ' + (text || '(empty)'));
+      if (text) { best = text; $('say').value = text; }   // never replace words with an empty result
+      if (!active && best) { clearTimeout(lateTimer); lateTimer = setTimeout(sortNow, 400); }   // words that arrive after the screen reset
     };
     r.onerror = function (ev) {
       log('error: ' + ev.error + (ev.message ? ' (' + ev.message + ')' : ''));
-      if (mine !== session || ev.error === 'no-speech' || ev.error === 'aborted') return;
-      err(ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
-        ? 'The microphone or speech recognition was refused (' + ev.error + '). Allow it for this site, or type or dictate in the box below.'
-        : 'Recognition error: ' + ev.error);
-      active = true; finish('Stopped');
+      if (mine !== session || ev.error === 'aborted') return;
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        err('The microphone or speech recognition was refused (' + ev.error + '). Allow it for this site, or tap the box and use your keyboard microphone.');
+        finish('Stopped');
+      } else if (ev.error !== 'no-speech') {
+        err('Recognition error: ' + ev.error);
+      }
     };
     r.onend = function () { log('end'); if (mine === session) finish(stopRequested ? 'Done' : 'Stopped after a pause'); };
 
@@ -386,7 +551,7 @@ function scoreHas(sc, cat) { return Object.prototype.hasOwnProperty.call(sc, cat
     var mine = session, r = rec;
     log('stop requested');
     try { r.stop(); } catch (e) { log('stop threw: ' + e.message); }
-    setTimeout(function () {   // if the browser never confirms, reset the screen (no abort call)
+    setTimeout(function () {   // if the browser never confirms, reset the screen (late words are still picked up)
       if (mine !== session || !active) return;
       log('no end event after 2.5s, resetting the screen');
       finish('Done');
